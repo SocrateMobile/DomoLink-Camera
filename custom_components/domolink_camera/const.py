@@ -2,7 +2,7 @@
 
 DOMAIN = "domolink_camera"
 NAME = "DomoLink Camera"
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 
 # Storage
 STORAGE_KEY = "domolink_camera_data"
