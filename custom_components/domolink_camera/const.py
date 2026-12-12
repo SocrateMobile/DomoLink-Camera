@@ -2,7 +2,10 @@
 
 DOMAIN = "domolink_camera"
 NAME = "DomoLink Camera"
-VERSION = "1.8.2"
+VERSION = "1.8.3"
+
+CONF_SHOW_SIDEBAR_PANEL = "show_sidebar_panel"
+DEFAULT_SHOW_SIDEBAR_PANEL = True
 
 # Storage
 STORAGE_KEY = "domolink_camera_data"

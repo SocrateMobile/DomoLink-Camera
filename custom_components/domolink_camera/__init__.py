@@ -8,7 +8,7 @@ import os
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .api import (
     DomolinkCameraSnapshotView,
@@ -16,12 +16,60 @@ from .api import (
     DomolinkTvLiveStreamView,
     register_websocket_handlers,
 )
-from .const import DOMAIN, NAME, VERSION
+from .const import (
+    CONF_SHOW_SIDEBAR_PANEL,
+    DEFAULT_SHOW_SIDEBAR_PANEL,
+    DOMAIN,
+    NAME,
+    VERSION,
+)
 from .manager import CameraManager
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["camera", "switch", "button", "sensor"]
+
+
+@callback
+def async_sync_sidebar_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register or remove the DomoLink Camera sidebar panel based on entry options."""
+    show_panel = bool(
+        entry.options.get(
+            CONF_SHOW_SIDEBAR_PANEL,
+            entry.data.get(CONF_SHOW_SIDEBAR_PANEL, DEFAULT_SHOW_SIDEBAR_PANEL),
+        )
+    )
+    try:
+        frontend.async_remove_panel(hass, "domolink_camera")
+    except Exception:
+        pass
+
+    if not show_panel:
+        return
+
+    try:
+        frontend.async_register_built_in_panel(
+            hass,
+            component_name="custom",
+            sidebar_title=NAME,
+            sidebar_icon="mdi:cctv",
+            frontend_url_path="domolink_camera",
+            config={
+                "_panel_custom": {
+                    "name": "domolink-camera-panel",
+                    "module_url": f"/domolink_camera_panel/domolink-camera-panel.js?v={VERSION}",
+                }
+            },
+            require_admin=True,
+        )
+    except ValueError:
+        # Panel already registered
+        pass
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Sync sidebar panel when config entry options change."""
+    async_sync_sidebar_panel(hass, entry)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -51,32 +99,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         StaticPathConfig("/domolink_camera_panel", frontend_dir, False)
     ])
 
-    try:
-        frontend.async_remove_panel(hass, "domolink_camera")
-    except Exception:
-        pass
-
-    try:
-        frontend.async_register_built_in_panel(
-            hass,
-            component_name="custom",
-            sidebar_title=NAME,
-            sidebar_icon="mdi:cctv",
-            frontend_url_path="domolink_camera",
-            config={
-                "_panel_custom": {
-                    "name": "domolink-camera-panel",
-                    "module_url": f"/domolink_camera_panel/domolink-camera-panel.js?v={VERSION}",
-                }
-            },
-            require_admin=True,
-        )
-    except ValueError:
-        # Panel already registered
-        pass
+    async_sync_sidebar_panel(hass, entry)
 
     # Forward entry setups to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     return True
 

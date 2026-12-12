@@ -14,7 +14,12 @@ try:
 except ImportError:
     ConfigFlowResult = Any  # type: ignore[misc,assignment]
 
-from .const import DOMAIN, NAME
+from .const import (
+    CONF_SHOW_SIDEBAR_PANEL,
+    DEFAULT_SHOW_SIDEBAR_PANEL,
+    DOMAIN,
+    NAME,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +63,19 @@ class DomoLinkCameraOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
+        current = bool(
+            self.config_entry.options.get(
+                CONF_SHOW_SIDEBAR_PANEL,
+                self.config_entry.data.get(
+                    CONF_SHOW_SIDEBAR_PANEL, DEFAULT_SHOW_SIDEBAR_PANEL
+                ),
+            )
+        )
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_SHOW_SIDEBAR_PANEL, default=current): bool,
+                }
+            ),
         )
