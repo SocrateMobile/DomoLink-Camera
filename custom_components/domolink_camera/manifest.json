@@ -12,6 +12,10 @@
   "documentation": "https://socratemobile.fr/integration.html?id=domolink-camera",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/SocrateMobile/DomoLink-Camera/issues",
-  "requirements": [],
-  "version": "1.8.3"
+  "requirements": [
+    "cloudscraper==1.2.71",
+    "curl_cffi==0.17.1",
+    "tuya_mobile==1.2.0"
+  ],
+  "version": "1.8.4"
 }

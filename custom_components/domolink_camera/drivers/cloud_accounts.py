@@ -381,50 +381,12 @@ class ProviderAccountSession:
 
     # --- 1. Tuya & Tuya OEM ---
 
-    def _find_installed_tuya_oem_coordinator(self) -> Any | None:
-        """Locate an active DomoLink Tuya OEM coordinator when available in HA."""
-        if not self.hass or not isinstance(getattr(self.hass, "data", None), dict):
-            return None
-        oem_data = self.hass.data.get("domolink_tuya_oem")
-        if not isinstance(oem_data, dict):
-            return None
-        for entry_val in oem_data.values():
-            if not isinstance(entry_val, dict):
-                continue
-            coord = entry_val.get("coordinator")
-            if coord is None:
-                continue
-            if not self.username:
-                return coord
-            mc = getattr(coord, "mobile_client", None)
-            mc_user = str(getattr(mc, "username", "") or "").strip().lower()
-            mc_brand = str(getattr(mc, "brand_key", "") or "").strip().lower()
-            if (mc_user and mc_user == self.username.lower()) or (not mc_user and (not self.brand or mc_brand == self.brand)):
-                return coord
-        # Return first loaded coordinator if username/brand not strictly matched
-        for entry_val in oem_data.values():
-            if isinstance(entry_val, dict) and entry_val.get("coordinator") is not None:
-                return entry_val["coordinator"]
-        return None
-
     async def _login_tuya_oem(self) -> dict[str, Any]:
-        """Connect via installed DomoLink Tuya OEM coordinator or tuya_mobile."""
-        coord = self._find_installed_tuya_oem_coordinator()
-        if coord is not None and not self.password:
-            self.status = "connected"
-            self.last_error = ""
-            await self.async_fetch_devices()
-            return {"status": "connected", "devices": self.devices}
-
+        """Connect directly via tuya_mobile."""
         try:
             from tuya_mobile import TuyaMobileApp, TuyaMobileAppProfile, TuyaPasswordClient
         except ImportError:
-            if coord is not None:
-                self.status = "connected"
-                self.last_error = ""
-                await self.async_fetch_devices()
-                return {"status": "connected", "devices": self.devices}
-            self.last_error = "Le module tuya_mobile / DomoLink Tuya OEM est requis pour une connexion directe."
+            self.last_error = "Le module tuya_mobile est requis pour une connexion directe."
             self.status = "disconnected"
             return {"status": "error", "error": self.last_error}
 
@@ -578,63 +540,11 @@ class ProviderAccountSession:
         return cams
 
     async def _fetch_tuya_oem_devices(self) -> list[dict[str, Any]]:
-        """Collect camera devices from installed domolink_tuya_oem coordinator or login."""
-        coord = self._find_installed_tuya_oem_coordinator()
-        if coord is None:
-            if self.password:
-                res = await self._login_tuya_oem()
-                return res.get("devices", []) if isinstance(res, dict) else []
-            return list(self.devices)
-
-        devs: list[dict[str, Any]] = []
-        raw_devices = getattr(coord, "data", None) or getattr(coord, "devices", {}) or {}
-        overrides = getattr(coord, "overrides", {}) or {}
-        local_devs = getattr(coord, "local_devices", {}) or {}
-
-        for did, obj in raw_devices.items():
-            did_str = str(did)
-            cat = str(obj.get("category") if isinstance(obj, dict) else getattr(obj, "category", "") or "").lower()
-            pname = str(obj.get("product_name") if isinstance(obj, dict) else getattr(obj, "product_name", "") or "")
-            name = str(obj.get("name") if isinstance(obj, dict) else getattr(obj, "name", "") or f"Caméra {did_str[:6]}")
-            dps = (obj.get("dps") if isinstance(obj, dict) else getattr(obj, "dps", {})) or {}
-
-            is_cam = cat in ("sp", "ipc", "camera") or "cam" in pname.lower() or "115" in dps or "150" in dps
-            if not is_cam:
-                continue
-
-            ov = overrides.get(did_str, {}) if isinstance(overrides, dict) else {}
-            loc = local_devs.get(did_str, {}) if isinstance(local_devs, dict) else {}
-            ip_cand = str(
-                (ov.get("local_ip") or ov.get("ip") if isinstance(ov, dict) else "")
-                or (loc.get("local_ip") or loc.get("ip") if isinstance(loc, dict) else "")
-                or (obj.get("ip") if isinstance(obj, dict) else getattr(obj, "ip", "") or "")
-            ).strip()
-            mac_cand = (
-                (ov.get("mac") if isinstance(ov, dict) else "")
-                or (loc.get("mac") if isinstance(loc, dict) else "")
-                or (obj.get("mac") if isinstance(obj, dict) else getattr(obj, "mac", "") or "")
-            )
-            linked = ""
-            if callable(getattr(coord, "find_linked_camera_entity", None)):
-                try:
-                    linked = str(coord.find_linked_camera_entity(did_str) or "")
-                except Exception:
-                    pass
-
-            devs.append({
-                "device_id": did_str,
-                "tuya_device_id": did_str,
-                "name": (ov.get("custom_name") if isinstance(ov, dict) else "") or name,
-                "model_id": pname or "Caméra Tuya OEM",
-                "local_ip": ip_cand if is_private_lan_ip(ip_cand) else "",
-                "mac_address": _normalize_mac(mac_cand),
-                "local_key": str(obj.get("local_key") if isinstance(obj, dict) else getattr(obj, "local_key", "") or ""),
-                "rtsp_url": str(ov.get("rtsp_url") or ov.get("stream_url") or "") if isinstance(ov, dict) else "",
-                "ha_entity_id": linked,
-                "online": bool(obj.get("online", True) if isinstance(obj, dict) else getattr(obj, "online", True)),
-            })
-
-        return devs
+        """Collect camera devices via direct tuya_mobile login or cached HA entities."""
+        if self.password and self.username:
+            res = await self._login_tuya_oem()
+            return res.get("devices", []) if isinstance(res, dict) else []
+        return list(self.devices)
 
     # --- 2. Blink ---
 

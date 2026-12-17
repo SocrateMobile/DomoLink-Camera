@@ -186,111 +186,6 @@ class HaProxyDriver(BaseCameraDriver):
                 return key
         return plat or "generic"
 
-    def _find_tuya_oem_coordinator_and_device(self) -> tuple[Any | None, str, dict[str, Any]]:
-        """Look up matching device metadata inside installed domolink_tuya_oem integration."""
-        if not self.hass or not isinstance(getattr(self.hass, "data", None), dict):
-            return None, "", {}
-        tuya_oem_entries = self.hass.data.get("domolink_tuya_oem")
-        if not isinstance(tuya_oem_entries, dict):
-            return None, "", {}
-
-        state = self.hass.states.get(self.entity_id) if self.entity_id else None
-        friendly = state.attributes.get("friendly_name", "") if state and getattr(state, "attributes", None) else ""
-        target_labels = {
-            lbl
-            for lbl in (
-                _normalize_label(self.config.get("name")),
-                _normalize_label(friendly),
-            )
-            if lbl
-        }
-
-        for entry_val in tuya_oem_entries.values():
-            if not isinstance(entry_val, dict):
-                continue
-            coord = entry_val.get("coordinator")
-            if coord is None:
-                continue
-
-            devices = getattr(coord, "devices", {}) or {}
-            overrides = getattr(coord, "overrides", {}) or {}
-            local_devs = getattr(coord, "local_devices", {}) or {}
-
-            matched_dev_id = ""
-            if self.tuya_device_id and (
-                self.tuya_device_id in devices
-                or self.tuya_device_id in overrides
-                or self.tuya_device_id in local_devs
-            ):
-                matched_dev_id = self.tuya_device_id
-
-            if not matched_dev_id and isinstance(devices, dict):
-                find_linked = getattr(coord, "find_linked_camera_entity", None)
-                for dev_id, dev_obj in devices.items():
-                    if callable(find_linked):
-                        try:
-                            if find_linked(dev_id) == self.entity_id:
-                                matched_dev_id = str(dev_id)
-                                break
-                        except Exception:
-                            pass
-                    dev_name = (
-                        dev_obj.get("name")
-                        if isinstance(dev_obj, dict)
-                        else getattr(dev_obj, "name", "")
-                    )
-                    ov = overrides.get(dev_id, {}) if isinstance(overrides, dict) else {}
-                    ov_name = ov.get("custom_name", "") if isinstance(ov, dict) else ""
-                    if _normalize_label(dev_name) in target_labels or _normalize_label(ov_name) in target_labels:
-                        matched_dev_id = str(dev_id)
-                        break
-
-            if not matched_dev_id:
-                continue
-
-            dev_obj = devices.get(matched_dev_id) if isinstance(devices, dict) else None
-            ov = overrides.get(matched_dev_id, {}) if isinstance(overrides, dict) else {}
-            loc = local_devs.get(matched_dev_id, {}) if isinstance(local_devs, dict) else {}
-
-            def _pick(obj: Any, *keys: str) -> Any:
-                if isinstance(obj, dict):
-                    for k in keys:
-                        if obj.get(k) not in (None, ""):
-                            return obj[k]
-                elif obj is not None:
-                    for k in keys:
-                        val = getattr(obj, k, None)
-                        if val not in (None, ""):
-                            return val
-                return None
-
-            linked_eid = ""
-            if callable(getattr(coord, "find_linked_camera_entity", None)):
-                try:
-                    linked_eid = str(coord.find_linked_camera_entity(matched_dev_id) or "")
-                except Exception:
-                    pass
-
-            ip_cand = (
-                _pick(ov, "local_ip", "ip")
-                or _pick(loc, "local_ip", "ip")
-                or _pick(dev_obj, "local_ip", "ip")
-                or ""
-            )
-            mac_cand = _pick(ov, "mac", "mac_address") or _pick(loc, "mac") or _pick(dev_obj, "mac") or ""
-            info = {
-                "tuya_device_id": matched_dev_id,
-                "tuya_oem_entity_id": linked_eid,
-                "local_ip": str(ip_cand).strip() if is_private_lan_ip(str(ip_cand)) else "",
-                "mac_address": _normalize_mac(mac_cand),
-                "rtsp_url": str(_pick(ov, "rtsp_url", "stream_url") or _pick(dev_obj, "rtsp_url") or "").strip(),
-                "local_key": str(_pick(dev_obj, "local_key") or "").strip(),
-                "model_id": str(_pick(dev_obj, "product_name", "model", "category") or "").strip(),
-            }
-            return coord, matched_dev_id, info
-
-        return None, "", {}
-
     async def async_resolve_hybrid_metadata(self, force: bool = False) -> dict[str, Any]:
         """Resolve local LAN IP, MAC, Tuya ID, platform, and OEM bindings safely."""
         now = time.time()
@@ -404,24 +299,6 @@ class HaProxyDriver(BaseCameraDriver):
                 if cand_eid.startswith("camera."):
                     self.tuya_oem_entity_id = cand_eid
                     break
-
-        # 3. Installed domolink_tuya_oem coordinator bridge
-        _, matched_dev_id, oem_info = self._find_tuya_oem_coordinator_and_device()
-        if matched_dev_id:
-            if not self.tuya_device_id:
-                self.tuya_device_id = matched_dev_id
-            if oem_info.get("tuya_oem_entity_id") and not self.tuya_oem_entity_id:
-                self.tuya_oem_entity_id = oem_info["tuya_oem_entity_id"]
-            if oem_info.get("local_ip") and not self.local_ip:
-                self.local_ip = oem_info["local_ip"]
-            if oem_info.get("mac_address") and not self.mac_address:
-                self.mac_address = oem_info["mac_address"]
-            if oem_info.get("rtsp_url") and not self.custom_rtsp_url:
-                self.custom_rtsp_url = oem_info["rtsp_url"]
-            if oem_info.get("local_key") and not self.local_key:
-                self.local_key = oem_info["local_key"]
-            if oem_info.get("model_id") and not self.model_id:
-                self.model_id = oem_info["model_id"]
 
         # 4. Executor local storage & ARP resolution (.storage caches & /proc/net/arp)
         cfg_dir = ""
@@ -570,26 +447,7 @@ class HaProxyDriver(BaseCameraDriver):
             except Exception as err:
                 _LOGGER.debug("[%s] HA stream_source lookup error: %s", self.entity_id, err)
 
-        # 4. domolink_tuya_oem Cloud Bridge (secondary cloud source for Tuya cameras)
-        if self.tuya_device_id:
-            coord, matched_id, _ = self._find_tuya_oem_coordinator_and_device()
-            if coord is not None and hasattr(coord, "async_get_camera_stream"):
-                try:
-                    oem_url = await coord.async_get_camera_stream(matched_id or self.tuya_device_id)
-                    if oem_url and str(oem_url).lower().startswith(("rtsp://", "rtsps://", "http://", "https://")):
-                        oem_str = str(oem_url)
-                        target = lan_candidates if is_private_lan_ip(oem_str) else cloud_candidates
-                        target.append({
-                            "url": oem_str,
-                            "mode": "local_lan" if is_private_lan_ip(oem_str) else "cloud_hybrid",
-                            "source": "domolink_tuya_oem_bridge",
-                        })
-                except asyncio.CancelledError:
-                    raise
-                except Exception as err:
-                    _LOGGER.debug("[%s] domolink_tuya_oem stream bridge error: %s", self.entity_id, err)
-
-        # 5. Pre-fetched HA HLS URL if already requested
+        # 4. Pre-fetched HA HLS URL if already requested
         if self._stream_url:
             hls_full = self._resolve_local_ha_url(self._stream_url)
             if hls_full.lower().startswith(("http://", "https://", "rtsp://", "rtsps://")):

@@ -554,41 +554,6 @@ class WifiPairingEngine:
 
             tuya_oem_meta: dict[str, dict[str, Any]] = {}
             tuya_oem_by_entity: dict[str, str] = {}
-            tuya_oem_entries = self.hass.data.get("domolink_tuya_oem") if isinstance(getattr(self.hass, "data", None), dict) else None
-            if isinstance(tuya_oem_entries, dict):
-                for entry_val in tuya_oem_entries.values():
-                    if not isinstance(entry_val, dict):
-                        continue
-                    coord = entry_val.get("coordinator")
-                    if coord is None:
-                        continue
-                    devices = getattr(coord, "devices", {}) or {}
-                    overrides = getattr(coord, "overrides", {}) or {}
-                    local_devs = getattr(coord, "local_devices", {}) or {}
-                    find_linked = getattr(coord, "find_linked_camera_entity", None)
-                    for did, dobj in devices.items():
-                        did_str = str(did)
-                        ov = overrides.get(did_str, {}) if isinstance(overrides, dict) else {}
-                        loc = local_devs.get(did_str, {}) if isinstance(local_devs, dict) else {}
-                        ip_val = str(
-                            (ov.get("local_ip") or ov.get("ip") if isinstance(ov, dict) else "")
-                            or (loc.get("local_ip") or loc.get("ip") if isinstance(loc, dict) else "")
-                            or (getattr(dobj, "ip", "") or "")
-                        ).strip()
-                        linked = ""
-                        if callable(find_linked):
-                            try:
-                                linked = str(find_linked(did_str) or "")
-                            except Exception:
-                                pass
-                        tuya_oem_meta[did_str] = {
-                            "local_ip": ip_val if is_private_lan_ip(ip_val) else "",
-                            "mac_address": _normalize_mac(loc.get("mac") if isinstance(loc, dict) else ""),
-                            "tuya_oem_entity_id": linked,
-                            "model_id": str(getattr(dobj, "product_name", "") or getattr(dobj, "model", "") or ""),
-                        }
-                        if linked:
-                            tuya_oem_by_entity[linked] = did_str
 
             dev_reg = self.hass.data.get("device_registry") if isinstance(getattr(self.hass, "data", None), dict) else None
             seen_tuya_idx: dict[str, int] = {}
@@ -981,11 +946,15 @@ class WifiPairingEngine:
             _LOGGER.debug("AP scan error: %s", e)
             return []
 
-    async def _send_http_cgi_wifi_config(self, ip: str, ssid: str, password: str) -> None:
-        """Send HTTP CGI Wi-Fi setup queries commonly supported by IP camera chipsets."""
+    async def _send_http_cgi_wifi_config(
+        self, ip: str, ssid: str, password: str, endpoint_index: int = 0
+    ) -> None:
+        """Send an HTTP CGI Wi-Fi setup query to a confirmed camera AP IP."""
         try:
             validated_ip = _validate_private_ap_ip(ip)
         except ValueError:
+            return
+        if validated_ip in ("192.168.1.254", "192.168.0.254"):
             return
         q_ssid = urllib.parse.quote(ssid)
         q_pwd = urllib.parse.quote(password)
@@ -995,85 +964,17 @@ class WifiPairingEngine:
             f"http://{validated_ip}/cgi-bin/hi3510/param.cgi?cmd=setwirelessattr&-wf_ssid={q_ssid}&-wf_key={q_pwd}",
             f"http://{validated_ip}/config?ssid={q_ssid}&pwd={q_pwd}",
         ]
+        url = endpoints[endpoint_index] if 0 <= endpoint_index < len(endpoints) else endpoints[0]
         session = async_get_clientsession(self.hass)
-        for url in endpoints:
-            try:
-                async with session.get(
-                    url,
-                    headers={"User-Agent": "DomoLink-Camera-Engine"},
-                    timeout=aiohttp.ClientTimeout(total=0.8),
-                ):
-                    pass
-            except Exception:
-                pass
-
-    async def _async_bridge_camera_ap(
-        self, camera_ssid: str | None, target_ssid: str, target_pass: str, camera_ap_ip: str
-    ) -> bool:
-        """Attempt autonomous server-side Wi-Fi bridge to camera AP using secondary interface or Supervisor."""
-        safe_ssid = _validate_camera_ssid(camera_ssid)
-        if not safe_ssid:
-            return False
-
-        # 1. Try Home Assistant OS Supervisor API bridge
-        token = os.environ.get("SUPERVISOR_TOKEN")
-        if token:
-            try:
-                session = async_get_clientsession(self.hass)
-
-                headers = {
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                }
-                update_url = "http://supervisor/network/interface/wlan0/update"
-                body = {
-                    "enabled": True,
-                    "wifi": {
-                        "mode": "infrastructure",
-                        "auth": "open",
-                        "ssid": safe_ssid,
-                    },
-                }
-                async with session.post(update_url, json=body, headers=headers, timeout=8.0) as resp:
-                    if resp.status in (200, 201):
-                        self.add_log(f"📶 [SUPERVISOR WLAN] Interface wlan0 connectée à l'AP '{safe_ssid}' !")
-                        return True
-            except Exception as e:
-                _LOGGER.debug("Supervisor bridge attempt failed: %s", e)
-
-        # 2. Try host nmcli
-        def _bridge() -> bool:
-            try:
-                out = subprocess.check_output(
-                    ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"],
-                    timeout=3,
-                    stderr=subprocess.DEVNULL,
-                ).decode("utf-8", errors="ignore")
-                wlan_dev = None
-                for line in out.splitlines():
-                    parts = line.strip().split(":")
-                    if len(parts) >= 2 and parts[1] == "wifi" and "connected" not in parts[2]:
-                        wlan_dev = parts[0]
-                        break
-
-                if not wlan_dev:
-                    return False
-
-                subprocess.run(
-                    ["nmcli", "dev", "wifi", "connect", "--", safe_ssid, "ifname", wlan_dev],
-                    timeout=8,
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                return True
-            except Exception:
-                return False
-
         try:
-            return await self.hass.async_add_executor_job(_bridge)
+            async with session.get(
+                url,
+                headers={"User-Agent": "DomoLink-Camera-Engine"},
+                timeout=aiohttp.ClientTimeout(total=0.8),
+            ):
+                pass
         except Exception:
-            return False
+            pass
 
     def stop_pairing(self) -> None:
         """Cancel ongoing pairing process immediately."""
@@ -1087,8 +988,9 @@ class WifiPairingEngine:
         password: str,
         camera_ap_ip: str = "192.168.1.1",
         camera_ssid: str | None = None,
+        protocol: str = "pppp_be",
     ) -> dict[str, Any]:
-        """Execute autonomous Wi-Fi pairing routine."""
+        """Execute Wi-Fi pairing routine to a confirmed camera AP address."""
         try:
             camera_ap_ip = _validate_private_ap_ip(camera_ap_ip)
         except ValueError as err:
@@ -1096,34 +998,47 @@ class WifiPairingEngine:
             self._current_step = "error"
             return {"status": "error", "error": str(err)}
 
+        if camera_ap_ip in ("192.168.1.254", "192.168.0.254"):
+            self._is_pairing = False
+            self._current_step = "error"
+            return {
+                "status": "error",
+                "error": f"L'IP '{camera_ap_ip}' correspond à une passerelle LAN, pas à une caméra en mode AP.",
+            }
+
         self._is_pairing = True
         self._current_step = "sending_credentials"
         self._pairing_log = []
         self._discovered_devices = []
 
         self.add_log(f"🚀 Initialisation de l'assistant d'appairage Wi-Fi pour '{ssid}'...")
-        self.add_log(f"📋 Paramètres : Longueur SSID={len(ssid)} car. | Longueur mot de passe={len(password)} car. | IP cible={camera_ap_ip}")
-
-        # Warn only if camera_ap_ip is actually the Freebox / LAN gateway (e.g. 192.168.1.254)
-        if camera_ap_ip in ("192.168.1.254", "192.168.0.254"):
-            self.add_log(f"⚠️ AVERTISSEMENT : L'IP cible '{camera_ap_ip}' correspond à votre passerelle Freebox.")
-            self.add_log("💡 En mode Point d'Accès d'usine, l'adresse de la caméra est généralement 192.168.1.1 ou 192.168.10.1.")
+        self.add_log(
+            f"📋 Paramètres : Longueur SSID={len(ssid)} car. | Longueur mot de passe={len(password)} car. | IP cible={camera_ap_ip} | Protocole={protocol}"
+        )
+        if camera_ssid:
+            self.add_log(
+                f"📶 Assurez-vous d'être connecté au point d'accès de la caméra ('{camera_ssid}') avant l'envoi des identifiants."
+            )
 
         try:
-            # Step 1: Check for autonomous server-side Wi-Fi AP bridge
-            bridged = await self._async_bridge_camera_ap(camera_ssid, ssid, password, camera_ap_ip)
-            if bridged:
-                self.add_log(f"📶 [PONT AUTONOME SERVEUR] Interface Wi-Fi connectée directement à l'AP '{camera_ssid}' !")
+            # Verify camera AP is reachable before transmitting Wi-Fi credentials
+            ap_reachable = await self._probe_camera_ap(camera_ap_ip)
+            if not ap_reachable:
+                self._current_step = "error"
+                self._is_pairing = False
+                msg = f"Point d'accès caméra injoignable à l'adresse {camera_ap_ip}. Connectez-vous d'abord au Wi-Fi de la caméra."
+                self.add_log(f"❌ {msg}")
+                return {"success": False, "error": msg}
 
-            # Step 2: Multi-vector transmission (UDP multi-payloads + HTTP CGI)
-            self.add_log(f"📡 Transmission des identifiants vers la caméra ({camera_ap_ip}:32108 + 192.168.1.1 / 192.168.10.1)...")
-            success = await self._send_wifi_config(camera_ap_ip, ssid, password)
+            # Transmit only to the confirmed camera AP address in the identified protocol format
+            self.add_log(f"📡 Transmission des identifiants vers la caméra confirmée ({camera_ap_ip}:32108, format {protocol})...")
+            success = await self._send_wifi_config(camera_ap_ip, ssid, password, protocol=protocol)
 
             if success:
-                self.add_log("✅ Trames UDP multi-formats (Big/Little-Endian, Struct 128B, iLnk) & requêtes CGI transmises !")
+                self.add_log("✅ Trame Wi-Fi transmise à l'adresse confirmée de la caméra !")
                 self.add_log("🔄 La caméra enregistre les paramètres et redémarre pour rejoindre votre Wi-Fi...")
             else:
-                self.add_log("⚠️ Émission UDP standard complétée. Diffusion broadcast étendue en cours...")
+                self.add_log("⚠️ Échec de l'envoi UDP vers la caméra.")
 
             # Step 3: Listen for camera connecting to local Wi-Fi with extended 72s timeout
             self._current_step = "waiting_connection"
@@ -1168,27 +1083,70 @@ class WifiPairingEngine:
             self._is_pairing = False
             return {"success": False, "error": str(err)}
 
-    async def _send_wifi_config(self, ip: str, ssid: str, password: str) -> bool:
-        """Send all SSID and password payload variants to camera in AP mode across candidate IPs."""
-        # Also trigger HTTP CGI probes asynchronously
-        for target in (ip, "192.168.1.1", "192.168.10.1", "192.168.1.254"):
-            asyncio.create_task(self._send_http_cgi_wifi_config(target, ssid, password))
+    async def _probe_camera_ap(self, ip: str) -> bool:
+        """Verify that a camera AP is reachable at the confirmed IP before sending credentials."""
+        try:
+            validated_ip = _validate_private_ap_ip(ip)
+        except ValueError:
+            return False
+
+        def _probe_udp() -> bool:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(1.2)
+            try:
+                sock.sendto(PPPP_MAGIC + struct.pack(">HH", 0x0000, 0), (validated_ip, DEFAULT_PPPP_DISCOVERY_PORT))
+                data, addr = sock.recvfrom(512)
+                return bool(data) and addr[0] == validated_ip
+            except Exception:
+                return False
+            finally:
+                sock.close()
+
+        if await self.hass.async_add_executor_job(_probe_udp):
+            return True
+
+        session = async_get_clientsession(self.hass)
+        try:
+            async with session.get(
+                f"http://{validated_ip}/",
+                headers={"User-Agent": "DomoLink-Camera-Engine"},
+                timeout=aiohttp.ClientTimeout(total=1.2),
+            ) as resp:
+                return resp.status < 500
+        except Exception:
+            return False
+
+    async def _send_wifi_config(
+        self, ip: str, ssid: str, password: str, protocol: str = "pppp_be"
+    ) -> bool:
+        """Send Wi-Fi credentials solely to the confirmed camera AP IP in the identified protocol format."""
+        try:
+            validated_ip = _validate_private_ap_ip(ip)
+        except ValueError:
+            return False
+        if validated_ip in ("192.168.1.254", "192.168.0.254"):
+            return False
+
+        if protocol == "http_cgi":
+            await self._send_http_cgi_wifi_config(validated_ip, ssid, password)
+            return True
+
+        payload_index_map = {
+            "pppp_be": 0,
+            "pppp_le": 1,
+            "pppp_struct": 2,
+            "ilnk": 3,
+            "json": 4,
+        }
+        payload_idx = payload_index_map.get(protocol, 0)
 
         def _send() -> bool:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.settimeout(2.0)
             try:
                 payloads = self.build_wifi_payloads(ssid, password)
-                candidate_ips = [ip, "192.168.1.1", "192.168.10.1", "192.168.1.254", "255.255.255.255"]
-                candidate_ips = list(dict.fromkeys(candidate_ips))
-
-                for packet in payloads:
-                    for target_ip in candidate_ips:
-                        try:
-                            sock.sendto(packet, (target_ip, DEFAULT_PPPP_DISCOVERY_PORT))
-                        except Exception:
-                            continue
+                packet = payloads[payload_idx]
+                sock.sendto(packet, (validated_ip, DEFAULT_PPPP_DISCOVERY_PORT))
                 return True
             except Exception as e:
                 _LOGGER.warning("Could not send direct AP packet: %s", e)
