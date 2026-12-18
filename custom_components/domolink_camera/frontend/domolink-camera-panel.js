@@ -1286,51 +1286,6 @@ class DomolinkCameraPanel extends HTMLElement {
     }
   }
 
-  _triggerBrowserSideApPairing(apIp, ssid, pass) {
-    const targets = [apIp, "192.168.1.1", "192.168.10.1", "192.168.1.254"].filter(Boolean);
-    const uniqueTargets = Array.from(new Set(targets));
-    const qSsid = encodeURIComponent(ssid);
-    const qPass = encodeURIComponent(pass);
-
-    // 1. Multi-path HTTP CGI injection (standard on YsxLite / A9 / HiSilicon / BK chips)
-    uniqueTargets.forEach((ip) => {
-      const urls = [
-        `http://${ip}/set_wifi.cgi?ssid=${qSsid}&pwd=${qPass}`,
-        `http://${ip}/wifi_set?ssid=${qSsid}&password=${qPass}`,
-        `http://${ip}/cgi-bin/hi3510/param.cgi?cmd=setwirelessattr&-wf_ssid=${qSsid}&-wf_key=${qPass}`,
-        `http://${ip}/config?ssid=${qSsid}&pwd=${qPass}`,
-        `http://${ip}:8080/wifi_set?ssid=${qSsid}&password=${qPass}`,
-      ];
-      urls.forEach((u) => {
-        try {
-          const ctl = new AbortController();
-          setTimeout(() => ctl.abort(), 2000);
-          fetch(u, { mode: "no-cors", cache: "no-store", signal: ctl.signal }).catch(() => {});
-          const img = new Image();
-          img.src = u;
-        } catch (e) {}
-      });
-    });
-
-    // 2. WebRTC STUN datagram trigger on port 32108 (browser UDP packet dispatch)
-    try {
-      const rtcCls = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-      if (rtcCls) {
-        const iceServers = uniqueTargets.map((ip) => ({ urls: `stun:${ip}:32108` }));
-        const pc = new rtcCls({ iceServers: iceServers });
-        pc.createDataChannel("domolink_probe");
-        pc.createOffer()
-          .then((offer) => pc.setLocalDescription(offer))
-          .catch(() => {});
-        setTimeout(() => {
-          try {
-            pc.close();
-          } catch (e) {}
-        }, 3000);
-      }
-    } catch (e) {}
-  }
-
   async _startPairing() {
     const ssidInput = this.shadowRoot.querySelector("#pair-ssid");
     const passInput = this.shadowRoot.querySelector("#pair-pass");
@@ -1372,10 +1327,6 @@ class DomolinkCameraPanel extends HTMLElement {
     }
 
     this.render();
-
-    // Trigger immediate browser-side multi-vector injection (CGI + WebRTC UDP)
-    this._appendLog(`📡 [INJECTION DIRECTE] Émission des trames Wi-Fi vers ${apIp}:32108 & HTTP CGI...`);
-    this._triggerBrowserSideApPairing(apIp, ssid, pass);
 
     // Arm Home Assistant backend if connected
     try {
@@ -1447,10 +1398,7 @@ class DomolinkCameraPanel extends HTMLElement {
         // Caught disconnection while user is on camera AP
         if (offlineCount === 1) {
           this._appendLog("📶 [BASCULE WI-FI DÉTECTÉE] Connecté au point d'accès de la caméra.");
-          this._appendLog("📡 Envoi continu des identifiants Wi-Fi...");
-        }
-        if (offlineCount % 2 === 0) {
-          this._triggerBrowserSideApPairing(apIp, ssid, pass);
+          this._appendLog("⏳ En attente du retour de Home Assistant sur le réseau...");
         }
         this._updatePairingLogs();
       }

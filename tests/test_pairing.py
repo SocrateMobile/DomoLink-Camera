@@ -245,6 +245,35 @@ class TestWifiPairingEngine(unittest.IsolatedAsyncioTestCase):
         rejected = await self.engine._send_wifi_config("192.168.1.254", "TestSSID", "TestPass")
         self.assertFalse(rejected)
 
+    @patch("socket.socket")
+    async def test_probe_camera_ap_requires_pppp_reply_for_pppp_protocol(self, mock_sock_cls) -> None:
+        """Verify _probe_camera_ap does not fall back to HTTP GET for PPPP formats."""
+        mock_sock = MagicMock()
+        mock_sock.recvfrom.side_effect = TimeoutError("no udp reply")
+        mock_sock_cls.return_value = mock_sock
+
+        self.assertFalse(await self.engine._probe_camera_ap("192.168.1.1", protocol="pppp_be"))
+
+        from custom_components.domolink_camera.const import PPPP_MAGIC
+
+        mock_sock.recvfrom.side_effect = None
+        mock_sock.recvfrom.return_value = (PPPP_MAGIC + b"\x00\x00", ("192.168.1.1", 32108))
+        self.assertTrue(await self.engine._probe_camera_ap("192.168.1.1", protocol="pppp_be"))
+
+    async def test_ha_proxy_snapshot_with_tuya_id_falls_back_to_rtsp(self) -> None:
+        """Verify async_get_snapshot does not raise AttributeError and reaches RTSP fallback."""
+        drv = HaProxyDriver(
+            "c_ty_snap",
+            {"host": "camera.test_tuya", "driver": DRIVER_TUYA_HYBRID, "rtsp_url": "rtsp://192.168.1.50:554/stream1"},
+            hass=self.mock_hass,
+        )
+        drv.tuya_device_id = "dev_123"
+        drv.async_capture_ffmpeg_snapshot = AsyncMock(return_value=b"x" * 200)
+        with patch("custom_components.domolink_camera.drivers.ha_proxy.async_has_ffmpeg", AsyncMock(return_value=True)):
+            snap = await drv.async_get_snapshot()
+        self.assertEqual(snap, b"x" * 200)
+        drv.async_capture_ffmpeg_snapshot.assert_awaited_once()
+
     async def test_scan_ha_entities_keeps_numbered_and_unavailable_cameras(self) -> None:
         """Verify numbered HA cameras are not filtered out and use ha_proxy."""
         s1 = MagicMock(entity_id="camera.cam_1", state="idle", attributes={"friendly_name": "Cam 1", "platform": "onvif"})

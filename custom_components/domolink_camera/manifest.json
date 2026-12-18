@@ -17,5 +17,5 @@
     "curl_cffi==0.17.1",
     "tuya_mobile==1.2.0"
   ],
-  "version": "1.8.4"
+  "version": "1.8.5"
 }

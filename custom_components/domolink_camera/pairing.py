@@ -1022,7 +1022,7 @@ class WifiPairingEngine:
 
         try:
             # Verify camera AP is reachable before transmitting Wi-Fi credentials
-            ap_reachable = await self._probe_camera_ap(camera_ap_ip)
+            ap_reachable = await self._probe_camera_ap(camera_ap_ip, protocol=protocol)
             if not ap_reachable:
                 self._current_step = "error"
                 self._is_pairing = False
@@ -1083,7 +1083,7 @@ class WifiPairingEngine:
             self._is_pairing = False
             return {"success": False, "error": str(err)}
 
-    async def _probe_camera_ap(self, ip: str) -> bool:
+    async def _probe_camera_ap(self, ip: str, protocol: str = "pppp_be") -> bool:
         """Verify that a camera AP is reachable at the confirmed IP before sending credentials."""
         try:
             validated_ip = _validate_private_ap_ip(ip)
@@ -1096,7 +1096,11 @@ class WifiPairingEngine:
             try:
                 sock.sendto(PPPP_MAGIC + struct.pack(">HH", 0x0000, 0), (validated_ip, DEFAULT_PPPP_DISCOVERY_PORT))
                 data, addr = sock.recvfrom(512)
-                return bool(data) and addr[0] == validated_ip
+                return (
+                    addr[0] == validated_ip
+                    and len(data) >= 2
+                    and data.startswith((PPPP_MAGIC, ILNK_MAGIC))
+                )
             except Exception:
                 return False
             finally:
@@ -1104,6 +1108,10 @@ class WifiPairingEngine:
 
         if await self.hass.async_add_executor_job(_probe_udp):
             return True
+
+        # Only allow HTTP probe when explicit HTTP CGI protocol is selected
+        if protocol != "http_cgi":
+            return False
 
         session = async_get_clientsession(self.hass)
         try:

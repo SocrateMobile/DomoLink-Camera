@@ -708,23 +708,6 @@ class HaProxyDriver(BaseCameraDriver):
             except Exception:
                 pass
 
-        if self.tuya_device_id:
-            coord, matched_id, _ = self._find_tuya_oem_coordinator_and_device()
-            mobile = getattr(coord, "mobile_client", None) if coord else None
-            if mobile and hasattr(mobile, "get_camera_snapshot_url"):
-                try:
-                    snap_url = await mobile.get_camera_snapshot_url(matched_id or self.tuya_device_id)
-                    if snap_url and str(snap_url).startswith(("http://", "https://")):
-                        data = await self._fetch_http_url(str(snap_url))
-                        if data and len(data) > 100:
-                            self.last_snapshot = data
-                            self.last_snapshot_time = time.time()
-                            self.is_connected = True
-                            self.status = STATUS_STREAMING if self.is_streaming else STATUS_ONLINE
-                            return data
-                except Exception as err:
-                    _LOGGER.debug("[%s] Tuya OEM cloud snapshot fallback failed: %s", self.entity_id, err)
-
         # 5. Quinary fallback: direct LAN RTSP snapshot via FFmpeg (skipped on battery cameras)
         if not self.battery_protected_mode and self.custom_rtsp_url and await async_has_ffmpeg(self.hass):
             try:
