@@ -14,8 +14,8 @@
   "issue_tracker": "https://github.com/SocrateMobile/DomoLink-Camera/issues",
   "requirements": [
     "cloudscraper==1.2.71",
-    "curl_cffi==0.17.1",
+    "curl_cffi==0.14.0",
     "tuya_mobile==1.2.0"
   ],
-  "version": "1.8.5"
+  "version": "1.8.6"
 }
