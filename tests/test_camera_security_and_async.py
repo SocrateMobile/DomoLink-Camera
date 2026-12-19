@@ -17,7 +17,7 @@ def test_manifest_structure_and_version():
 
     assert manifest["domain"] == "domolink_camera"
     assert manifest["name"] == "DomoLink Camera"
-    assert manifest["version"] == "1.8.6"
+    assert manifest["version"] == "1.8.7"
     assert manifest["requirements"] == [
         "cloudscraper==1.2.71",
         "curl_cffi==0.14.0",
