@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/banner_logo.png" alt="DomoLink Camera" width="100%" />
+  <img src="images/banner_logo.png" alt="DomoLink Camera" width="760" />
 </p>
 
 # DomoLink-Camera 📹
