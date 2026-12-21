@@ -737,11 +737,11 @@ class ProviderAccountSession:
         if not self.username or not self.password:
             return {"status": "error", "error": "E-mail/téléphone et mot de passe Ezviz requis."}
 
-        pwd_md5 = hashlib.md5(self.password.encode("utf-8")).hexdigest()
+        pwd_md5 = hashlib.md5(self.password.encode("utf-8")).hexdigest()  # nosec B324 — Ezviz Cloud API v5 protocol requirement
         form: dict[str, Any] = {
             "account": self.username,
             "password": pwd_md5,
-            "featureCode": hashlib.md5(self.hardware_id.encode("utf-8")).hexdigest(),
+            "featureCode": hashlib.md5(self.hardware_id.encode("utf-8")).hexdigest(),  # nosec B324 — Ezviz featureCode protocol requirement
             "msgType": "3" if sms_code else "0",
             "cuName": "Android",
         }
@@ -855,12 +855,16 @@ class ProviderAccountSession:
                 },
             }
         ]
+        is_local_https = scheme == "https" and (
+            is_private_lan_ip(clean_host) or clean_host.lower().endswith(".local")
+        )
+        reolink_ssl = False if is_local_https else None
         try:
             code, data = await self._http_request(
                 "POST",
                 f"{base_cgi}?cmd=Login",
                 json_data=login_payload,
-                ssl=False if scheme == "https" else None,
+                ssl=reolink_ssl,
             )
             if code == 200 and isinstance(data, list) and data:
                 first = data[0]
@@ -902,6 +906,10 @@ class ProviderAccountSession:
 
         scheme = "https" if self.port == 443 else "http"
         base_cgi = f"{scheme}://{clean_host}:{self.port}/cgi-bin/api.cgi"
+        is_local_https = scheme == "https" and (
+            is_private_lan_ip(clean_host) or clean_host.lower().endswith(".local")
+        )
+        reolink_ssl = False if is_local_https else None
 
         tok = self.token
         try:
@@ -910,7 +918,7 @@ class ProviderAccountSession:
                     "POST",
                     f"{base_cgi}?cmd=Login",
                     json_data=[{"cmd": "Login", "action": 0, "param": {"User": {"userName": self.username or "admin", "password": self.password}}}],
-                    ssl=False if scheme == "https" else None,
+                    ssl=reolink_ssl,
                 )
                 if isinstance(ldata, list) and ldata and ldata[0].get("code") == 0:
                     tok = str((ldata[0].get("value") or {}).get("Token", {}).get("name") or "")
@@ -923,7 +931,7 @@ class ProviderAccountSession:
                         {"cmd": "GetDevInfo", "action": 0, "param": {}},
                         {"cmd": "GetChannelstatus", "action": 0, "param": {}},
                     ],
-                    ssl=False if scheme == "https" else None,
+                    ssl=reolink_ssl,
                 )
                 dev_info = {}
                 channels = []
@@ -940,7 +948,7 @@ class ProviderAccountSession:
                         "POST",
                         f"{base_cgi}?cmd=Logout&token={tok}",
                         json_data=[{"cmd": "Logout", "action": 0, "param": {}}],
-                        ssl=False if scheme == "https" else None,
+                        ssl=reolink_ssl,
                     )
                 except Exception:
                     pass
