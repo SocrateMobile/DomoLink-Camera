@@ -27,6 +27,7 @@ class DomolinkCameraPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._hass = null;
     this._cameras = [];
+    this._feedErrors = new Set();
     this._arloAccounts = [];
     this._providerAccounts = [];
     this._tuyaOemBrands = [];
@@ -282,12 +283,48 @@ class DomolinkCameraPanel extends HTMLElement {
     }
   }
 
+  _getEffectiveStatusClass(cam, isLive = false) {
+    if (!cam) return "offline";
+    if (this._feedErrors && this._feedErrors.has(cam.id)) {
+      return "no-signal";
+    }
+    if (isLive) return "streaming";
+    const raw = cam.status || "offline";
+    if ((raw === "online" || raw === "streaming") && !cam.snapshot_timestamp && !(cam.fps > 0)) {
+      return "no-signal";
+    }
+    return raw;
+  }
+
+  _setFeedError(camId, hasError) {
+    if (!this._feedErrors) this._feedErrors = new Set();
+    if (hasError) {
+      this._feedErrors.add(camId);
+    } else {
+      this._feedErrors.delete(camId);
+    }
+    const card = this.shadowRoot?.querySelector(`.camera-card[data-id="${camId}"]`);
+    const cam = this._cameras.find((c) => c.id === camId);
+    if (card && cam) {
+      const dot = card.querySelector(".status-dot");
+      if (dot) {
+        dot.className = `status-dot ${this._getEffectiveStatusClass(cam, this._liveCameras.has(camId))}`;
+      }
+    }
+  }
+
   async _loadSnapshotWithFallback(imgEl, camId) {
-    if (!imgEl || imgEl.dataset.authFallback === camId) return;
+    if (!imgEl || imgEl.dataset.authFallback === camId) {
+      this._setFeedError(camId, true);
+      return;
+    }
     imgEl.dataset.authFallback = camId;
     const objUrl = await this._fetchAuthBlobUrl(`/api/domolink_camera/snapshot/${camId}?t=${Date.now()}`, camId, "snap");
     if (objUrl && imgEl.isConnected) {
       imgEl.src = objUrl;
+      this._setFeedError(camId, false);
+    } else {
+      this._setFeedError(camId, true);
     }
   }
 
@@ -345,6 +382,9 @@ class DomolinkCameraPanel extends HTMLElement {
     img.alt = cam.name || "Caméra";
     if (!isLive) img.loading = "lazy";
     img.src = isLive ? this._getStreamUrl(cam) : this._getSnapshotUrl(cam);
+    img.onload = () => {
+      if (img.naturalWidth > 0) this._setFeedError(cam.id, false);
+    };
     img.onerror = () => {
       if (this._liveCameras.has(cam.id)) {
         this._startLiveFramePump(cam.id, img);
@@ -437,7 +477,7 @@ class DomolinkCameraPanel extends HTMLElement {
         const isLive = this._liveCameras.has(cam.id);
         const dot = card.querySelector(".status-dot");
         if (dot) {
-          dot.className = `status-dot ${isLive ? "streaming" : (cam.status || "offline")}`;
+          dot.className = `status-dot ${this._getEffectiveStatusClass(cam, isLive)}`;
         }
 
         const badge = card.querySelector(".time-badge");
@@ -466,6 +506,7 @@ class DomolinkCameraPanel extends HTMLElement {
       if (imgEl.isConnected && !this._liveCameras.has(cam.id)) {
         delete imgEl.dataset.authFallback;
         imgEl.src = nextUrl;
+        this._setFeedError(cam.id, false);
       }
     };
     loader.onerror = async () => {
@@ -477,6 +518,9 @@ class DomolinkCameraPanel extends HTMLElement {
         );
         if (blobUrl && imgEl.isConnected && !this._liveCameras.has(cam.id)) {
           imgEl.src = blobUrl;
+          this._setFeedError(cam.id, false);
+        } else {
+          this._setFeedError(cam.id, true);
         }
       }
     };
@@ -1910,6 +1954,7 @@ class DomolinkCameraPanel extends HTMLElement {
 
         .status-dot.online { background: #10b981; box-shadow: 0 0 8px #10b981; }
         .status-dot.streaming { background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: blink 1s infinite; }
+        .status-dot.no-signal { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
         .status-dot.offline { background: #64748b; }
 
         @keyframes blink {
@@ -2989,7 +3034,7 @@ class DomolinkCameraPanel extends HTMLElement {
         ${this._cameras
           .map((cam, idx) => {
             const isLive = this._liveCameras.has(cam.id);
-            const statusClass = cam.status || "offline";
+            const statusClass = this._getEffectiveStatusClass(cam, isLive);
             const snapUrl = isLive ? this._getStreamUrl(cam) : this._getSnapshotUrl(cam);
             const fitMode = this._getFitMode(cam.id);
             const fitClass = fitMode === "cover" ? "fit-cover" : "fit-contain";
@@ -3034,7 +3079,7 @@ class DomolinkCameraPanel extends HTMLElement {
               <!-- Card Header -->
               <div class="card-header">
                 <div class="card-title-box">
-                  <div class="status-dot ${isLive ? "streaming" : statusClass}"></div>
+                  <div class="status-dot ${statusClass}" title="${statusClass === "no-signal" ? "Aucune image reçue de la caméra" : statusClass === "streaming" ? "En direct" : statusClass === "online" ? "En ligne (image active)" : "Hors ligne"}"></div>
                   <div class="card-name">${this._escapeHtml(cam.name)}</div>
                   <span class="driver-badge">${driverLabel}</span>
                   ${streamModeBadge}

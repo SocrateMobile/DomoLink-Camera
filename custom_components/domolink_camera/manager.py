@@ -424,11 +424,25 @@ class CameraManager:
         self._notify_listeners()
         return camera_data
 
+    def _remove_camera_device_from_registry(self, camera_id: str) -> None:
+        """Remove the camera device (and its entities) from the HA device registry."""
+        try:
+            from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+
+            dev_reg = dr.async_get(self.hass)
+            device = dev_reg.async_get_device(identifiers={(DOMAIN, camera_id)})
+            if device is not None:
+                dev_reg.async_remove_device(device.id)
+        except Exception as err:
+            _LOGGER.debug("Could not remove device %s from registry: %s", camera_id, err)
+
     async def async_delete_camera(self, camera_id: str) -> bool:
-        """Remove camera and disconnect its driver."""
+        """Remove camera, disconnect its driver, and clean up HA device/entities."""
         if camera_id in self.drivers:
             await self.drivers[camera_id].async_disconnect()
             del self.drivers[camera_id]
+
+        self._remove_camera_device_from_registry(camera_id)
 
         if camera_id in self.cameras:
             del self.cameras[camera_id]
@@ -896,6 +910,7 @@ class CameraManager:
                 if cid in self.drivers:
                     await self.drivers[cid].async_disconnect()
                     del self.drivers[cid]
+                self._remove_camera_device_from_registry(cid)
                 del self.cameras[cid]
 
         if existed:
@@ -1171,6 +1186,7 @@ class CameraManager:
                 if cid in self.drivers:
                     await self.drivers[cid].async_disconnect()
                     del self.drivers[cid]
+                self._remove_camera_device_from_registry(cid)
                 del self.cameras[cid]
 
         if existed:

@@ -40,7 +40,12 @@ def async_sync_sidebar_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
         )
     )
     try:
-        frontend.async_remove_panel(hass, "domolink_camera")
+        frontend.async_remove_panel(hass, "domolink_camera", warn_if_unknown=False)
+    except TypeError:
+        try:
+            frontend.async_remove_panel(hass, "domolink_camera")
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -118,7 +123,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         hass.data[DOMAIN].pop(entry.entry_id, None)
         try:
-            frontend.async_remove_panel(hass, "domolink_camera")
+            frontend.async_remove_panel(hass, "domolink_camera", warn_if_unknown=False)
+        except TypeError:
+            try:
+                frontend.async_remove_panel(hass, "domolink_camera")
+            except Exception:
+                pass
         except Exception:
             pass
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -800,7 +801,7 @@ class WifiPairingEngine:
         p4 = ILNK_MAGIC + struct.pack(">HH", PPPP_CMD_WIFI_SET, len(payload)) + payload
 
         # 5. JSON / Text null-terminated fallback
-        p5 = f'{{"ssid":"{ssid}","pwd":"{password}"}}\x00'.encode("utf-8")
+        p5 = json.dumps({"ssid": ssid, "pwd": password}, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\x00"
 
         return [p1, p2, p3, p4, p5]
 

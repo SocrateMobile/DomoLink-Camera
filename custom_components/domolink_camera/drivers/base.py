@@ -241,7 +241,7 @@ class BaseCameraDriver(abc.ABC):
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
                 )
                 stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
                 if stdout and len(stdout) >= 100 and b"\xff\xd8" in stdout:
@@ -303,7 +303,7 @@ class BaseCameraDriver(abc.ABC):
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
                 )
                 self._ffmpeg_proc = proc
                 while self.is_streaming and proc.stdout:
