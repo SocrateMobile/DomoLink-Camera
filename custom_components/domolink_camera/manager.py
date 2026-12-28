@@ -699,24 +699,14 @@ class CameraManager:
                 cookie=cookie,
             )
         except Exception as err:
-            adopted = False
-            if "401" in str(err) or "403" in str(err):
-                adopted = await session.async_try_adopt_local_aarlo_session(test_connection=True)
-            if adopted:
-                res = {"status": "connected", "devices": session.devices}
-            else:
-                if created_new:
-                    await session.async_close()
-                return {"status": "error", "error": str(err)}
+            if created_new:
+                await session.async_close()
+            return {"status": "error", "error": str(err)}
 
         if res.get("status") != "connected":
-            adopted = await session.async_try_adopt_local_aarlo_session(test_connection=True)
-            if adopted:
-                res = {"status": "connected", "devices": session.devices}
-            else:
-                if created_new:
-                    await session.async_close()
-                return res
+            if created_new:
+                await session.async_close()
+            return res
 
         self.arlo_sessions[target_id] = session
         self.arlo_accounts[target_id] = session.to_dict()

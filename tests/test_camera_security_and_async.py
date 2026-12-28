@@ -17,7 +17,7 @@ def test_manifest_structure_and_version():
 
     assert manifest["domain"] == "domolink_camera"
     assert manifest["name"] == "DomoLink Camera"
-    assert manifest["version"] == "1.8.9"
+    assert manifest["version"] == "1.8.10"
     assert manifest["requirements"] == [
         "cloudscraper==1.2.71",
         "curl_cffi==0.14.0",
@@ -257,3 +257,37 @@ def test_options_flow_no_arg_instantiation():
     assert flow is not None
     flow2 = DomoLinkCameraConfigFlow.async_get_options_flow(MagicMock())
     assert isinstance(flow2, DomoLinkCameraOptionsFlow)
+
+
+def test_arlo_save_token_error_closes_session_and_returns_error():
+    """Verify async_arlo_save_token returns the real error and closes a new session on 401/empty token."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+    import tests.test_pairing  # noqa: F401 - initializes HA module stubs
+    from custom_components.domolink_camera.manager import CameraManager
+
+    manager_src = open(os.path.join(COMPONENT_DIR, "manager.py"), encoding="utf-8").read()
+    assert "async_try_adopt_local_aarlo_session" not in manager_src
+
+    async def _run():
+        mgr = CameraManager(MagicMock())
+        # Case 1: exception (e.g. 401)
+        fake_session_1 = MagicMock()
+        fake_session_1.async_validate_and_set_token = AsyncMock(side_effect=RuntimeError("401 Unauthorized"))
+        fake_session_1.async_close = AsyncMock()
+        with patch("custom_components.domolink_camera.manager.ArloCloudAccountSession", return_value=fake_session_1):
+            res1 = await mgr.async_arlo_save_token(email="user@example.com", account_id="acc1", token="bad_token")
+        assert res1["status"] == "error"
+        assert "401 Unauthorized" in res1["error"]
+        fake_session_1.async_close.assert_awaited_once()
+
+        # Case 2: non-connected dict response (e.g. empty token)
+        fake_session_2 = MagicMock()
+        fake_session_2.async_validate_and_set_token = AsyncMock(return_value={"status": "error", "error": "Token vide"})
+        fake_session_2.async_close = AsyncMock()
+        with patch("custom_components.domolink_camera.manager.ArloCloudAccountSession", return_value=fake_session_2):
+            res2 = await mgr.async_arlo_save_token(email="user@example.com", account_id="acc2", token="")
+        assert res2 == {"status": "error", "error": "Token vide"}
+        fake_session_2.async_close.assert_awaited_once()
+
+    asyncio.run(_run())
